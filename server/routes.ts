@@ -127,7 +127,9 @@ async function fetchPublicPhysiotherapists() {
     breakEnd: '',
   };
 
-  return (users || []).map((row) => {
+  return (users || [])
+    .filter((row) => !(row.data as User | undefined)?.isDeleted)
+    .map((row) => {
     const user = row.data as User;
     const profile = profilesByUserId.get(row.id);
     return {
@@ -145,7 +147,7 @@ async function fetchPublicPhysiotherapists() {
       photoUrl: profile?.photoUrl || '',
       schedule: profile?.schedule || defaultSchedule,
     };
-  });
+    });
 }
 
 function serializeUser(u: User) {
@@ -155,6 +157,7 @@ function serializeUser(u: User) {
     email: u.email,
     role: u.role,
     status: u.status,
+    isDeleted: Boolean(u.isDeleted),
     phone: u.phone,
     requiresPasswordSetup: Boolean(u.requiresPasswordSetup),
     createdAt: u.createdAt,
@@ -188,7 +191,7 @@ async function resolveAuthenticatedUser(
   const { user, sessionRevoked } = await db.getPersistedAuthState(payload.sub, payload.jti);
   if (sessionRevoked) return null;
   if (!user) return null;
-  if (user.status === 'blocked') return null;
+  if (user.status === 'blocked' || user.isDeleted) return null;
   if ((user.tokenVersion ?? 1) !== payload.ver) return null;
 
   return { user, jti: payload.jti, exp: payload.exp };
@@ -437,7 +440,7 @@ apiRouter.post(
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
-    if (user.status === 'blocked') {
+    if (user.status === 'blocked' || user.isDeleted) {
       db.addAuditLog({
         actorId: user.id,
         actorEmail: user.email,
@@ -446,7 +449,9 @@ apiRouter.post(
         details: 'Login rejected because account is suspended/blocked.',
       });
       return res.status(403).json({
-        error: 'This account has been suspended. Please contact clinic administration.',
+        error: user.isDeleted
+          ? 'This account has been deactivated. Please contact clinic administration.'
+          : 'This account has been suspended. Please contact clinic administration.',
       });
     }
 
@@ -1238,6 +1243,12 @@ apiRouter.patch(
     if (status !== undefined && status !== 'active' && status !== 'blocked') {
       return res.status(400).json({ error: 'Status must be active or blocked.' });
     }
+    if (status === 'active' && db.getUserById(targetId)?.isDeleted) {
+      return res.status(409).json({ error: 'Restore this deleted clinician from the clinician roster first.' });
+    }
+    if (status === 'active' && db.getUserById(targetId)?.isDeleted) {
+      return res.status(409).json({ error: 'Restore this deleted clinician from the clinician roster first.' });
+    }
     if (role !== undefined && !['patient', 'physiotherapist', 'admin'].includes(role)) {
       return res.status(400).json({ error: 'Invalid role specified.' });
     }
@@ -1288,6 +1299,9 @@ apiRouter.patch(
     if (targetId === adminUser.id && role !== 'admin') {
       return res.status(400).json({ error: 'Cannot downgrade your own administrator account' });
     }
+    if (db.getUserById(targetId)?.isDeleted) {
+      return res.status(409).json({ error: 'Restore this deleted clinician from the clinician roster first.' });
+    }
 
     const updated = db.updateUserRole(targetId, role as User['role'], adminUser.id, adminUser.email);
     if (!updated) {
@@ -1314,11 +1328,13 @@ apiRouter.patch(
     if (status !== 'active' && status !== 'blocked') {
       return res.status(400).json({ error: 'Invalid status. Expected active or blocked.' });
     }
+    if (status === 'active' && db.getUserById(targetId)?.isDeleted) {
+      return res.status(409).json({ error: 'Restore this deleted clinician from the clinician roster first.' });
+    }
 
     if (targetId === adminUser.id && status === 'blocked') {
       return res.status(400).json({ error: 'Cannot suspend your own administrator account.' });
     }
-
     const updated = db.updateUserAdmin(targetId, { status }, adminUser.id, adminUser.email);
     if (!updated) {
       return res.status(404).json({ error: 'User not found' });
@@ -1377,6 +1393,12 @@ apiRouter.delete(
       return res.status(400).json({ error: 'Cannot delete your own administrator account' });
     }
 
+    if (db.getUserById(targetId)?.role === 'physiotherapist') {
+      return res.status(400).json({
+        error: 'Clinician accounts are retained for audit history. Deactivate them from the clinician roster instead.',
+      });
+    }
+
     const success = db.deleteUser(targetId, adminUser.id, adminUser.email);
     if (!success) {
       return res.status(404).json({ error: 'User not found' });
@@ -1404,6 +1426,12 @@ apiRouter.post(
 
     if (!name || !category || !shortDescription) {
       return res.status(400).json({ error: 'Service name, category, and short description are required' });
+    }
+    if (name.length < 2 || category.length < 2 || shortDescription.length > 400) {
+      return res.status(400).json({ error: 'Service name/category must have at least 2 characters and short description cannot exceed 400 characters.' });
+    }
+    if (db.getServices().some((service) => service.name.toLowerCase() === name.toLowerCase())) {
+      return res.status(409).json({ error: 'A service with this name already exists.' });
     }
     if (!Number.isInteger(durationMinutes) || durationMinutes < 15 || durationMinutes > 180) {
       return res.status(400).json({ error: 'Service duration must be between 15 and 180 whole minutes.' });
@@ -1806,12 +1834,37 @@ apiRouter.delete(
             'This clinician has active upcoming appointments. Reassign or cancel them before removing the clinician.',
         });
       }
+      if (result.reason === 'already_deleted') {
+        return res.status(409).json({ error: 'This clinician has already been removed from the active roster.' });
+      }
       return res.status(404).json({ error: 'Physiotherapist not found' });
     }
 
     res.json({
       success: true,
-      message: 'Physiotherapist removed from active roster.',
+      message: 'Clinician deactivated and retained for audit history.',
+    });
+  })
+);
+
+apiRouter.patch(
+  '/admin/physiotherapists/:id/restore',
+  withDb(requireAuth),
+  requireRole('admin'),
+  withDb((req, res) => {
+    const user = (req as any).user as User;
+    const restored = db.restorePhysiotherapist(
+      sanitizeText(req.params.id, 100),
+      user.id,
+      user.email
+    );
+    if (!restored) {
+      return res.status(404).json({ error: 'Deleted clinician not found.' });
+    }
+    res.json({
+      success: true,
+      physiotherapist: restored,
+      message: 'Clinician restored. Confirm their profile and schedule before accepting bookings.',
     });
   })
 );

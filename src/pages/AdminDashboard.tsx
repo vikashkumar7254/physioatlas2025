@@ -134,7 +134,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
   const [serviceName, setServiceName] = useState('');
   const [serviceCategory, setServiceCategory] = useState('');
-  const [serviceDuration, setServiceDuration] = useState(0);
+  const [serviceDuration, setServiceDuration] = useState(45);
   const [serviceShortDesc, setServiceShortDesc] = useState('');
   const [serviceFullDesc, setServiceFullDesc] = useState('');
   const [serviceBenefitsText, setServiceBenefitsText] = useState('');
@@ -444,10 +444,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const data = await res.json().catch(() => null);
 
       if (res.ok) {
-        setModalSuccess(
-          editingPhysioId ? 'Clinician profile updated.' : 'Clinician profile created.'
-        );
-        fetchAdminData();
+        const message = editingPhysioId ? 'Clinician profile updated.' : 'Clinician profile created.';
+        setModalSuccess(message);
+        showBanner('success', message);
+        await fetchAdminData();
         if (onPhysiosUpdated) onPhysiosUpdated();
         setTimeout(() => {
           setIsDoctorModalOpen(false);
@@ -471,23 +471,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleDeleteDoctor = (id: string, name: string) => {
     setConfirmDialog({
-      title: 'Remove Clinical Staff Member',
-      message: `Are you sure you want to remove ${name} from active clinical staff? Clinicians with active upcoming appointments cannot be deleted until reassigned.`,
-      confirmLabel: 'Remove Doctor',
+      title: 'Deactivate Clinical Staff Member',
+      message: `Deactivate ${name}? Their profile and history will be retained for audit records, but they will no longer be able to sign in or appear publicly. Active appointments must be reassigned or cancelled first.`,
+      confirmLabel: 'Deactivate Doctor',
       onConfirm: async () => {
-        const res = await apiFetch(`/api/admin/physiotherapists/${id}`, {
-          method: 'DELETE',
-        });
-        if (res.ok) {
-          showBanner('success', `${name} removed from active clinical staff.`);
-          fetchAdminData();
+        try {
+          const res = await apiFetch(`/api/admin/physiotherapists/${id}`, {
+            method: 'DELETE',
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            showBanner(
+              'error',
+              data?.error || `Could not deactivate doctor (server returned ${res.status}).`
+            );
+            return;
+          }
+          showBanner('success', `${name} deactivated. Profile and audit history were retained.`);
+          await fetchAdminData();
           if (onPhysiosUpdated) onPhysiosUpdated();
-        } else {
-          const data = await res.json();
-          showBanner('error', data.error || 'Failed to delete doctor.');
+        } catch {
+          showBanner('error', 'Could not reach the server. Doctor was not deactivated; please try again.');
         }
       },
     });
+  };
+
+  const handleRestoreDoctor = async (id: string, name: string) => {
+    try {
+      const res = await apiFetch(`/api/admin/physiotherapists/${id}/restore`, {
+        method: 'PATCH',
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        showBanner('error', data?.error || `Could not restore doctor (server returned ${res.status}).`);
+        return;
+      }
+      showBanner('success', `${name} restored. Review their profile and schedule before bookings.`);
+      await fetchAdminData();
+      if (onPhysiosUpdated) onPhysiosUpdated();
+    } catch {
+      showBanner('error', 'Could not reach the server. Doctor was not restored; please try again.');
+    }
   };
 
   // --- Service Modal Helpers ---
@@ -495,7 +520,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setEditingServiceId(null);
     setServiceName('');
     setServiceCategory('');
-    setServiceDuration(0);
+    setServiceDuration(45);
     setServiceShortDesc('');
     setServiceFullDesc('');
     setServiceBenefitsText('');
@@ -526,6 +551,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleSaveService = async (e: React.FormEvent) => {
     e.preventDefault();
     setServiceModalError('');
+    if (serviceName.trim().length < 2 || serviceName.trim().length > 140) {
+      setServiceModalError('Service name must be between 2 and 140 characters.');
+      return;
+    }
+    if (serviceCategory.trim().length < 2 || serviceCategory.trim().length > 80) {
+      setServiceModalError('Category must be between 2 and 80 characters.');
+      return;
+    }
+    if (!Number.isInteger(Number(serviceDuration)) || Number(serviceDuration) < 15 || Number(serviceDuration) > 180) {
+      setServiceModalError('Duration must be a whole number between 15 and 180 minutes.');
+      return;
+    }
+    if (!serviceShortDesc.trim() || serviceShortDesc.trim().length > 400) {
+      setServiceModalError('Enter a short description (up to 400 characters).');
+      return;
+    }
     setIsSubmittingService(true);
 
     try {
@@ -563,20 +604,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
-      setIsSubmittingService(false);
+      const data = await res.json().catch(() => null);
 
       if (res.ok) {
         setIsServiceModalOpen(false);
         showBanner('success', editingServiceId ? 'Service updated.' : 'Clinical service created.');
-        fetchAdminData();
+        await fetchAdminData();
         if (onServicesUpdated) onServicesUpdated();
       } else {
-        setServiceModalError(data.error || 'Failed to save service.');
+        setServiceModalError(
+          data?.error || `Could not save service (server returned ${res.status}).`
+        );
       }
     } catch (err: any) {
+      setServiceModalError(
+        err instanceof TypeError
+          ? 'Could not reach the server. Check the deployment and network, then try again.'
+          : err?.message || 'Failed to save service.'
+      );
+    } finally {
       setIsSubmittingService(false);
-      setServiceModalError(err.message || 'Failed to save service.');
     }
   };
 
@@ -1325,6 +1372,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             BLOCKED · NOT PUBLIC OR BOOKABLE
                           </div>
                         )}
+                        {doc.isDeleted && (
+                          <div className="mt-1 inline-flex rounded bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-800">
+                            DEACTIVATED · FLAG 0
+                          </div>
+                        )}
+                        {!doc.isDeleted && doc.status === 'active' && (
+                          <div className="mt-1 inline-flex rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            ACTIVE · FLAG 1
+                          </div>
+                        )}
                         <div className="text-[11px] text-[#64748B]">
                           License: <span className="font-mono">{doc.licenseNumber}</span>
                         </div>
@@ -1375,18 +1432,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <Eye className="w-3.5 h-3.5" /> View on Home
                     </button>
                     <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => openEditDoctorModal(doc)}
-                        className="px-3 py-1.5 border border-[#E2ECEA] hover:bg-[#F0FDFA] text-xs font-semibold text-[#102A3A] rounded-lg transition flex items-center gap-1 cursor-pointer shadow-xs"
-                      >
-                        <Edit className="w-3.5 h-3.5 text-[#0D9488]" /> Edit
-                      </button>
-                      <button
-                        onClick={() => handleDeleteDoctor(doc.id, doc.name)}
-                        className="px-3 py-1.5 border border-red-200 hover:bg-red-50 text-xs font-semibold text-red-600 rounded-lg transition flex items-center gap-1 cursor-pointer shadow-xs"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" /> Remove
-                      </button>
+                      {doc.isDeleted ? (
+                        <button
+                          type="button"
+                          onClick={() => handleRestoreDoctor(doc.id, doc.name)}
+                          className="px-3 py-1.5 border border-emerald-200 hover:bg-emerald-50 text-xs font-semibold text-emerald-700 rounded-lg transition flex items-center gap-1 cursor-pointer shadow-xs"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" /> Restore
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openEditDoctorModal(doc)}
+                            className="px-3 py-1.5 border border-[#E2ECEA] hover:bg-[#F0FDFA] text-xs font-semibold text-[#102A3A] rounded-lg transition flex items-center gap-1 cursor-pointer shadow-xs"
+                          >
+                            <Edit className="w-3.5 h-3.5 text-[#0D9488]" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteDoctor(doc.id, doc.name)}
+                            className="px-3 py-1.5 border border-red-200 hover:bg-red-50 text-xs font-semibold text-red-600 rounded-lg transition flex items-center gap-1 cursor-pointer shadow-xs"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Deactivate
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1472,7 +1543,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               : 'bg-emerald-100 text-emerald-700'
                           }`}
                         >
-                          {u.status === 'blocked' ? 'Blocked' : 'Active'}
+                          {u.isDeleted ? 'Deleted · Flag 0' : u.status === 'blocked' ? 'Blocked' : 'Active · Flag 1'}
                         </span>
                       </td>
                       <td className="p-3 text-[#64748B]">{u.phone || '—'}</td>
@@ -1515,23 +1586,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleToggleUserStatus(u)}
+                                disabled={u.isDeleted}
                                 className={`p-1.5 rounded border transition cursor-pointer ${
                                   u.status === 'blocked'
                                     ? 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
                                     : 'border-amber-200 text-amber-700 hover:bg-amber-50'
-                                }`}
-                                title={u.status === 'blocked' ? 'Unblock user' : 'Block user'}
+                                } disabled:opacity-40 disabled:cursor-not-allowed`}
+                                title={u.isDeleted ? 'Restore this clinician from the clinician roster' : u.status === 'blocked' ? 'Unblock user' : 'Block user'}
                               >
                                 <Ban className="w-3.5 h-3.5" />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteUser(u.id, u.name)}
-                                className="p-1.5 rounded text-red-500 hover:bg-red-50 transition cursor-pointer"
-                                title="Delete user"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                              {u.role !== 'physiotherapist' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteUser(u.id, u.name)}
+                                  className="p-1.5 rounded text-red-500 hover:bg-red-50 transition cursor-pointer"
+                                  title="Delete user"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
                             </>
                           )}
                         </div>
@@ -1819,6 +1893,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <input
                       type="text"
                       required
+                      minLength={2}
+                      maxLength={140}
                       placeholder="e.g. Vestibular & Vertigo Rehabilitation"
                       value={serviceName}
                       onChange={(e) => setServiceName(e.target.value)}
@@ -1830,6 +1906,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <input
                       type="text"
                       required
+                      minLength={2}
+                      maxLength={80}
                       placeholder="e.g. Neuromuscular"
                       value={serviceCategory}
                       onChange={(e) => setServiceCategory(e.target.value)}
@@ -1846,7 +1924,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <input
                       type="number"
                       min="15"
-                      max="120"
+                      max="180"
+                      step="1"
                       required
                       value={serviceDuration}
                       onChange={(e) => setServiceDuration(Number(e.target.value))}
@@ -1874,6 +1953,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <textarea
                     rows={2}
                     required
+                    maxLength={400}
                     placeholder="Brief overview displayed on cards..."
                     value={serviceShortDesc}
                     onChange={(e) => setServiceShortDesc(e.target.value)}

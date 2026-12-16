@@ -8,6 +8,8 @@ export interface User {
   passwordHash: string;
   role: 'patient' | 'physiotherapist' | 'admin';
   status: 'active' | 'blocked';
+  statusBeforeDeletion?: 'active' | 'blocked';
+  isDeleted?: boolean;
   tokenVersion: number;
   requiresPasswordSetup?: boolean;
   resetTokenHash?: string;
@@ -205,6 +207,7 @@ class DatabaseStore {
       const normalized: User = {
         ...u,
         status: u.status === 'blocked' ? 'blocked' : 'active',
+        isDeleted: u.isDeleted === true,
         tokenVersion: typeof u.tokenVersion === 'number' ? u.tokenVersion : 1,
       };
 
@@ -636,7 +639,7 @@ class DatabaseStore {
 
   public setResetToken(email: string, tokenHash: string, expiresAtIso: string) {
     const user = this.getUserByEmail(email);
-    if (!user || user.status === 'blocked') return null;
+    if (!user || user.status === 'blocked' || user.isDeleted) return null;
 
     user.resetTokenHash = tokenHash;
     user.resetTokenExpiresAt = expiresAtIso;
@@ -658,6 +661,7 @@ class DatabaseStore {
   ) {
     const user = this.getUserById(id);
     if (!user) return null;
+    if (user.isDeleted && updates.status === 'active') return null;
 
     const changes: string[] = [];
     if (updates.name && updates.name.trim()) {
@@ -755,7 +759,7 @@ class DatabaseStore {
   // Physio queries
   public getPhysiotherapists(includeBlocked = false) {
     return this.data.users
-      .filter((u) => u.role === 'physiotherapist' && (includeBlocked || u.status !== 'blocked'))
+      .filter((u) => u.role === 'physiotherapist' && (includeBlocked || (u.status !== 'blocked' && !u.isDeleted)))
       .map((u) => {
         const profile = this.data.physioProfiles.find((p) => p.userId === u.id);
         return {
@@ -764,6 +768,7 @@ class DatabaseStore {
           email: u.email,
           phone: u.phone,
           status: u.status,
+          isDeleted: Boolean(u.isDeleted),
           title: profile?.title || 'Physiotherapist',
           bio: profile?.bio || '',
           licenseNumber: profile?.licenseNumber || '',
@@ -880,9 +885,17 @@ class DatabaseStore {
     const user = this.data.users.find((u) => u.id === id);
     if (!user || user.role !== 'physiotherapist') return null;
 
+    const updatedFields: string[] = [];
     if (updates.name) user.name = updates.name.trim();
-    if (updates.email) user.email = updates.email.trim().toLowerCase();
-    if (updates.phone !== undefined) user.phone = updates.phone.trim();
+    if (updates.name) updatedFields.push('name');
+    if (updates.email) {
+      user.email = updates.email.trim().toLowerCase();
+      updatedFields.push('email');
+    }
+    if (updates.phone !== undefined) {
+      user.phone = updates.phone.trim();
+      updatedFields.push('phone');
+    }
     user.updatedAt = new Date().toISOString();
 
     let profile = this.data.physioProfiles.find((p) => p.userId === id);
@@ -906,16 +919,44 @@ class DatabaseStore {
         },
       };
       this.data.physioProfiles.push(profile);
+      updatedFields.push('profile');
     } else {
-      if (updates.title !== undefined) profile.title = updates.title;
-      if (updates.bio !== undefined) profile.bio = updates.bio;
-      if (updates.licenseNumber !== undefined) profile.licenseNumber = updates.licenseNumber;
-      if (Array.isArray(updates.specialties)) profile.specialties = updates.specialties;
-      if (updates.experienceYears !== undefined) profile.experienceYears = Number(updates.experienceYears);
-      if (updates.education !== undefined) profile.education = updates.education;
-      if (updates.rating !== undefined) profile.rating = Number(updates.rating);
-      if (updates.photoUrl !== undefined) profile.photoUrl = updates.photoUrl;
-      if (updates.schedule !== undefined) profile.schedule = updates.schedule;
+      if (updates.title !== undefined) {
+        profile.title = updates.title;
+        updatedFields.push('title');
+      }
+      if (updates.bio !== undefined) {
+        profile.bio = updates.bio;
+        updatedFields.push('bio');
+      }
+      if (updates.licenseNumber !== undefined) {
+        profile.licenseNumber = updates.licenseNumber;
+        updatedFields.push('licenseNumber');
+      }
+      if (Array.isArray(updates.specialties)) {
+        profile.specialties = updates.specialties;
+        updatedFields.push('specialties');
+      }
+      if (updates.experienceYears !== undefined) {
+        profile.experienceYears = Number(updates.experienceYears);
+        updatedFields.push('experienceYears');
+      }
+      if (updates.education !== undefined) {
+        profile.education = updates.education;
+        updatedFields.push('education');
+      }
+      if (updates.rating !== undefined) {
+        profile.rating = Number(updates.rating);
+        updatedFields.push('rating');
+      }
+      if (updates.photoUrl !== undefined) {
+        profile.photoUrl = updates.photoUrl;
+        updatedFields.push('photoUrl');
+      }
+      if (updates.schedule !== undefined) {
+        profile.schedule = updates.schedule;
+        updatedFields.push('schedule');
+      }
     }
 
     this.addAuditLog({
@@ -923,7 +964,7 @@ class DatabaseStore {
       actorEmail,
       action: 'ADMIN_UPDATE_PHYSIOTHERAPIST',
       resource: `Physiotherapist ${id} (${user.name})`,
-      details: 'Updated clinician credentials, specialties, or schedule',
+      details: `Updated clinician fields: ${updatedFields.join(', ') || 'none'}.`,
     });
 
     this.save();
@@ -931,8 +972,9 @@ class DatabaseStore {
   }
 
   public deletePhysiotherapist(id: string, actorId?: string, actorEmail?: string) {
-    const userIndex = this.data.users.findIndex((u) => u.id === id && u.role === 'physiotherapist');
-    if (userIndex === -1) return { deleted: false, reason: 'not_found' as const };
+    const user = this.data.users.find((u) => u.id === id && u.role === 'physiotherapist');
+    if (!user) return { deleted: false, reason: 'not_found' as const };
+    if (user.isDeleted) return { deleted: false, reason: 'already_deleted' as const };
 
     const hasActiveAppts = this.data.appointments.some(
       (a) => a.physiotherapistId === id && (a.status === 'pending' || a.status === 'confirmed')
@@ -941,24 +983,46 @@ class DatabaseStore {
       return { deleted: false, reason: 'has_active_appointments' as const };
     }
 
-    const userName = this.data.users[userIndex].name;
-    this.data.users.splice(userIndex, 1);
-
-    const profileIndex = this.data.physioProfiles.findIndex((p) => p.userId === id);
-    if (profileIndex !== -1) {
-      this.data.physioProfiles.splice(profileIndex, 1);
-    }
+    user.isDeleted = true;
+    user.statusBeforeDeletion = user.status;
+    user.status = 'blocked';
+    user.tokenVersion = (user.tokenVersion || 1) + 1;
+    user.updatedAt = new Date().toISOString();
 
     this.addAuditLog({
       actorId,
       actorEmail,
       action: 'ADMIN_DELETE_PHYSIOTHERAPIST',
-      resource: `Physiotherapist ${id} (${userName})`,
-      details: 'Clinician account and profile removed by administrator',
+      resource: `Physiotherapist ${id} (${user.name})`,
+      details: 'Clinician marked deleted (isDeleted=true, status=blocked); account/profile data retained and active sessions invalidated.',
     });
 
     this.save();
     return { deleted: true as const };
+  }
+
+  public restorePhysiotherapist(id: string, actorId?: string, actorEmail?: string) {
+    const user = this.data.users.find((candidate) =>
+      candidate.id === id && candidate.role === 'physiotherapist' && candidate.isDeleted
+    );
+    if (!user) return null;
+
+    user.isDeleted = false;
+    user.status = user.statusBeforeDeletion || 'active';
+    user.statusBeforeDeletion = undefined;
+    user.tokenVersion = (user.tokenVersion || 1) + 1;
+    user.updatedAt = new Date().toISOString();
+
+    this.addAuditLog({
+      actorId,
+      actorEmail,
+      action: 'ADMIN_RESTORE_PHYSIOTHERAPIST',
+      resource: `Physiotherapist ${id} (${user.name})`,
+      details: 'Clinician restored (isDeleted=false, status=active); new sign-in required.',
+    });
+
+    this.save();
+    return this.getPhysiotherapistById(id, true);
   }
 
   // Services queries
@@ -1394,7 +1458,9 @@ class DatabaseStore {
 
   public getAdminStats() {
     const totalPatients = this.data.users.filter((u) => u.role === 'patient').length;
-    const totalPhysios = this.data.users.filter((u) => u.role === 'physiotherapist').length;
+    const totalPhysios = this.data.users.filter(
+      (u) => u.role === 'physiotherapist' && !u.isDeleted && u.status === 'active'
+    ).length;
     const totalAppointments = this.data.appointments.length;
     const pendingAppointments = this.data.appointments.filter((a) => a.status === 'pending').length;
     const confirmedAppointments = this.data.appointments.filter((a) => a.status === 'confirmed').length;

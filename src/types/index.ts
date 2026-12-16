@@ -7,6 +7,7 @@ export interface User {
   phone?: string;
   role: UserRole;
   status?: 'active' | 'blocked';
+  isDeleted?: boolean;
   requiresPasswordSetup?: boolean;
   createdAt?: string;
 }
@@ -33,6 +34,7 @@ export interface Physiotherapist {
   email: string;
   phone?: string;
   status?: 'active' | 'blocked';
+  isDeleted?: boolean;
   title: string;
   bio: string;
   licenseNumber: string;
