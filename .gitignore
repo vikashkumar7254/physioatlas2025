@@ -1,0 +1,13 @@
+node_modules/
+.vite/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+.vercel/
+.aistudio/
+supabase/.temp/
+supabase/.branches/

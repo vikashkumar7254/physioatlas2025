@@ -1,0 +1,6 @@
+{
+  "name": "PhysioAtlas2025 - Modern Physiotherapy Platform",
+  "description": "Professional physiotherapy care platform: discover services, schedule online consultations with qualified physiotherapists, and access guided rehabilitation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
