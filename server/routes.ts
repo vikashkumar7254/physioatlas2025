@@ -2,7 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import crypto from 'node:crypto';
 import { AccessToken } from 'livekit-server-sdk';
 import { db, verifyPassword, hashPassword, User } from './db.js';
-import type { ServiceItem } from './db.js';
+import type { PhysiotherapistProfile, ServiceItem } from './db.js';
 import {
   getSupabaseStatusSummary,
   getSupabaseAdminClient,
@@ -85,6 +85,62 @@ async function fetchServiceBy(field: 'id' | 'slug', value: string): Promise<Serv
   }
 
   return data ? (data.data as ServiceItem) : null;
+}
+
+async function fetchPublicPhysiotherapists() {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    throw new Error('Supabase admin client is unavailable.');
+  }
+
+  const [{ data: users, error: usersError }, { data: profiles, error: profilesError }] =
+    await Promise.all([
+      supabase
+        .from('physioatlas_users')
+        .select('id, data')
+        .eq('role', 'physiotherapist')
+        .eq('status', 'active')
+        .order('id'),
+      supabase.from('physioatlas_physio_profiles').select('user_id, data'),
+    ]);
+
+  if (usersError) {
+    throw new Error(`Supabase read failed for physiotherapists: ${usersError.message}`);
+  }
+  if (profilesError) {
+    throw new Error(`Supabase read failed for physiotherapist profiles: ${profilesError.message}`);
+  }
+
+  const profilesByUserId = new Map(
+    (profiles || []).map((row) => [row.user_id, row.data as PhysiotherapistProfile])
+  );
+  const defaultSchedule: PhysiotherapistProfile['schedule'] = {
+    workDays: [],
+    startTime: '',
+    endTime: '',
+    breakStart: '',
+    breakEnd: '',
+  };
+
+  return (users || []).map((row) => {
+    const user = row.data as User;
+    const profile = profilesByUserId.get(row.id);
+    return {
+      id: row.id,
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      title: profile?.title || 'Physiotherapist',
+      bio: profile?.bio || '',
+      licenseNumber: profile?.licenseNumber || '',
+      specialties: profile?.specialties || [],
+      experienceYears: profile?.experienceYears || 0,
+      education: profile?.education || '',
+      rating: profile?.rating || 0,
+      photoUrl: profile?.photoUrl || '',
+      schedule: profile?.schedule || defaultSchedule,
+    };
+  });
 }
 
 function serializeUser(u: User) {
@@ -608,20 +664,31 @@ apiRouter.get(
 // --- Physiotherapists Routes ---
 apiRouter.get(
   '/physiotherapists',
-  withDb((_req, res) => {
-    res.json(db.getPhysiotherapists());
-  })
+  async (_req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      res.json(await fetchPublicPhysiotherapists());
+    } catch (error) {
+      next(error);
+    }
+  }
 );
 
 apiRouter.get(
   '/physiotherapists/:id',
-  withDb((req, res) => {
-    const physio = db.getPhysiotherapistById(sanitizeText(req.params.id, 100));
-    if (!physio) {
-      return res.status(404).json({ error: 'Physiotherapist not found' });
+  async (req, res, next) => {
+    try {
+      const physioId = sanitizeText(req.params.id, 100);
+      const physio = (await fetchPublicPhysiotherapists()).find((item) => item.id === physioId);
+      if (!physio) {
+        return res.status(404).json({ error: 'Physiotherapist not found' });
+      }
+      res.set('Cache-Control', 'no-store');
+      res.json(physio);
+    } catch (error) {
+      next(error);
     }
-    res.json(physio);
-  })
+  }
 );
 
 apiRouter.get(
