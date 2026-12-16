@@ -40,6 +40,12 @@ import {
 import { useAuth } from '../context/AuthContext.js';
 import { AdminStats, Appointment, AuditLog, Physiotherapist, Service } from '../types/index.js';
 import { apiFetch, validatePasswordStrengthClient } from '../utils/apiClient.js';
+import {
+  isValidEmail,
+  isValidMobileNumber,
+  isValidPersonName,
+  validateClinicianSchedule,
+} from '../utils/inputValidation.js';
 
 interface AdminDashboardProps {
   onNavigate: (tab: string, meta?: any) => void;
@@ -207,13 +213,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       if (statsRes.ok) setStats(await statsRes.json());
       if (apptsRes.ok) setAppointments(await apptsRes.json());
-      if (physiosRes.ok) setPhysios(await physiosRes.json());
+      if (physiosRes.ok) {
+        setPhysios(await physiosRes.json());
+      } else {
+        showBanner(
+          'error',
+          physiosRes.status === 401 || physiosRes.status === 403
+            ? 'Admin session expired or access denied. Sign in again.'
+            : `Could not load clinician roster (server returned ${physiosRes.status}).`
+        );
+      }
       if (servicesRes.ok) setServicesList(await servicesRes.json());
       if (usersRes.ok) setUsersList(await usersRes.json());
       if (auditRes.ok) setAuditLogs(await auditRes.json());
       if (settingsRes.ok) setSettings(await settingsRes.json());
     } catch (err) {
       console.error('Failed to load admin data:', err);
+      showBanner('error', 'Could not reach the admin API. Check the deployment and network, then refresh.');
     } finally {
       setLoading(false);
     }
@@ -354,39 +370,64 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     e.preventDefault();
     setModalError('');
     setModalSuccess('');
+    const specialtiesArray = docSpecialtiesText
+      .split(',')
+      .map((specialty) => specialty.trim())
+      .filter((specialty) => specialty.length > 0);
+    const schedule = {
+      workDays: docWorkDays,
+      startTime: docStartTime,
+      endTime: docEndTime,
+      breakStart: docBreakStart,
+      breakEnd: docBreakEnd,
+    };
+
+    if (!isValidPersonName(docName)) {
+      setModalError('Enter the clinician’s full name (2 to 120 characters).');
+      return;
+    }
+    if (!isValidEmail(docEmail)) {
+      setModalError('Enter a valid email address.');
+      return;
+    }
+    if (!isValidMobileNumber(docPhone)) {
+      setModalError('Enter a valid mobile number with 7 to 15 digits.');
+      return;
+    }
+    if (docTitle.trim().length < 2) {
+      setModalError('Enter a valid clinical title.');
+      return;
+    }
+    if (!docLicense.trim() || docLicense.trim().length > 80) {
+      setModalError('Enter a valid registration or license number.');
+      return;
+    }
+    if (!Number.isInteger(Number(docExperienceYears)) || Number(docExperienceYears) < 0 || Number(docExperienceYears) > 60) {
+      setModalError('Years of experience must be a whole number from 0 to 60.');
+      return;
+    }
+    const scheduleError = validateClinicianSchedule(schedule);
+    if (scheduleError) {
+      setModalError(scheduleError);
+      return;
+    }
+
+    const payload = {
+      name: docName.trim(),
+      email: docEmail.trim().toLowerCase(),
+      phone: docPhone.trim(),
+      title: docTitle.trim(),
+      bio: docBio,
+      licenseNumber: docLicense.trim(),
+      specialties: specialtiesArray,
+      experienceYears: Number(docExperienceYears),
+      education: docEducation,
+      photoUrl: docPhotoUrl,
+      schedule,
+    };
+
     setIsSubmittingDoctor(true);
-
     try {
-      const specialtiesArray = docSpecialtiesText
-        .split(',')
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
-
-        if (!docWorkDays.length || !docStartTime || !docEndTime) {
-          setModalError('Choose at least one working day and enter the clinician’s actual start and end times.');
-          return;
-        }
-
-        const payload = {
-        name: docName,
-        email: docEmail,
-        phone: docPhone,
-        title: docTitle,
-        bio: docBio,
-        licenseNumber: docLicense,
-        specialties: specialtiesArray,
-        experienceYears: Number(docExperienceYears),
-        education: docEducation,
-        photoUrl: docPhotoUrl,
-        schedule: {
-          workDays: docWorkDays,
-          startTime: docStartTime,
-          endTime: docEndTime,
-          breakStart: docBreakStart,
-          breakEnd: docBreakEnd,
-        },
-      };
-
       const url = editingPhysioId
         ? `/api/admin/physiotherapists/${editingPhysioId}`
         : '/api/admin/physiotherapists';
@@ -400,8 +441,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
-      setIsSubmittingDoctor(false);
+      const data = await res.json().catch(() => null);
 
       if (res.ok) {
         setModalSuccess(
@@ -413,11 +453,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           setIsDoctorModalOpen(false);
         }, 1200);
       } else {
-        setModalError(data.error || 'Failed to save doctor details.');
+        setModalError(
+          data?.error ||
+            `Could not save clinician details (server returned ${res.status}). If this is an access error, sign in again.`
+        );
       }
     } catch (err: any) {
+      setModalError(
+        err instanceof TypeError
+          ? 'Could not reach the server. Check that the latest Vercel deployment is Ready, then try again.'
+          : err?.message || 'The server request failed while saving the clinician.'
+      );
+    } finally {
       setIsSubmittingDoctor(false);
-      setModalError(err.message || 'Network error while saving doctor.');
     }
   };
 
@@ -2234,6 +2282,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <input
                           type="text"
                           required
+                          minLength={2}
+                          maxLength={120}
+                          autoComplete="name"
                           placeholder="e.g. Dr. Maya Patel, DPT"
                           value={docName}
                           onChange={(e) => setDocName(e.target.value)}
@@ -2247,6 +2298,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <input
                           type="email"
                           required
+                          maxLength={254}
+                          autoComplete="email"
                           placeholder="dr.maya@physioatlas.com"
                           value={docEmail}
                           onChange={(e) => setDocEmail(e.target.value)}
@@ -2263,6 +2316,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <input
                           type="text"
                           required
+                          minLength={2}
+                          maxLength={120}
                           value={docTitle}
                           onChange={(e) => setDocTitle(e.target.value)}
                           className="w-full px-3 py-1.5 rounded-lg border border-[#E2ECEA] focus-ring"
@@ -2275,6 +2330,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <input
                           type="text"
                           required
+                          maxLength={80}
                           value={docLicense}
                           onChange={(e) => setDocLicense(e.target.value)}
                           className="w-full px-3 py-1.5 rounded-lg border border-[#E2ECEA] focus-ring"
@@ -2286,13 +2342,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-semibold text-[#102A3A] mb-1">Phone</label>
+                    <label className="block text-[11px] font-semibold text-[#102A3A] mb-1">
+                      Mobile Number *
+                    </label>
                     <input
                       type="tel"
+                      required
+                      inputMode="tel"
+                      autoComplete="tel"
+                      maxLength={24}
+                      placeholder="+91 98765 43210"
                       value={docPhone}
                       onChange={(e) => setDocPhone(e.target.value)}
                       className="w-full px-3 py-1.5 rounded-lg border border-[#E2ECEA] focus-ring"
                     />
+                    <p className="text-[10px] text-slate-500 mt-1">Enter 7–15 digits; country code is allowed.</p>
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-[#102A3A] mb-1">
@@ -2301,7 +2365,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <input
                       type="number"
                       min="0"
-                      max="45"
+                      max="60"
+                      step="1"
                       value={docExperienceYears}
                       onChange={(e) => setDocExperienceYears(Number(e.target.value))}
                       className="w-full px-3 py-1.5 rounded-lg border border-[#E2ECEA] focus-ring"

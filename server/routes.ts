@@ -25,6 +25,11 @@ import {
   createRateLimiter,
 } from './security.js';
 import {
+  isValidMobileNumber,
+  isValidPersonName,
+  validateClinicianSchedule,
+} from '../src/utils/inputValidation.js';
+import {
   computeAvailableSlots,
   hasBookingConflict,
   validateBookingDateTime,
@@ -1610,19 +1615,43 @@ apiRouter.post(
   requireRole('admin'),
   withDb((req, res) => {
     const user = (req as any).user as User;
+    const rawName = req.body?.name;
+    const rawEmail = req.body?.email;
+    const rawPhone = req.body?.phone;
+    const rawLicenseNumber = req.body?.licenseNumber;
+    const rawTitle = req.body?.title;
+    const rawPhotoUrl = req.body?.photoUrl;
     const name = sanitizeText(req.body?.name, 120);
     const email = sanitizeText(req.body?.email, 254).toLowerCase();
     const phone = sanitizeText(req.body?.phone, 24);
     const licenseNumber = sanitizeText(req.body?.licenseNumber, 80);
     const photoUrl = sanitizeText(req.body?.photoUrl, 2_500_000);
+    const title = sanitizeText(req.body?.title, 120);
+    const experienceYears = Number(req.body?.experienceYears);
+    const scheduleError = validateClinicianSchedule(req.body?.schedule);
 
-    if (!name || !isValidEmail(email) || !licenseNumber) {
-      return res.status(400).json({ error: 'Name, valid email, and state license number are required' });
+    if (
+      !isValidPersonName(rawName) ||
+      !isValidEmail(rawEmail) ||
+      typeof rawLicenseNumber !== 'string' ||
+      rawLicenseNumber.trim().length === 0 ||
+      rawLicenseNumber.trim().length > 80 ||
+      typeof rawTitle !== 'string' ||
+      rawTitle.trim().length < 2 ||
+      rawTitle.trim().length > 120
+    ) {
+      return res.status(400).json({ error: 'Enter a valid full name, email, and license number.' });
     }
-    if (!isValidPhone(phone)) {
-      return res.status(400).json({ error: 'Invalid phone number format.' });
+    if (!isValidMobileNumber(rawPhone)) {
+      return res.status(400).json({ error: 'Enter a valid mobile number with 7 to 15 digits.' });
     }
-    if (!isSafeImageUrl(photoUrl)) {
+    if (!Number.isInteger(experienceYears) || experienceYears < 0 || experienceYears > 60) {
+      return res.status(400).json({ error: 'Years of experience must be a whole number from 0 to 60.' });
+    }
+    if (scheduleError) {
+      return res.status(400).json({ error: scheduleError });
+    }
+    if (!isSafeImageUrl(rawPhotoUrl)) {
       return res.status(400).json({ error: 'Photo URL must be HTTPS or a valid image data URI.' });
     }
 
@@ -1645,13 +1674,13 @@ apiRouter.post(
       email,
       phone,
       passwordHash,
-      title: sanitizeText(req.body?.title, 120),
+      title,
       bio: sanitizeText(req.body?.bio || '', 1500),
       licenseNumber,
       specialties: Array.isArray(req.body?.specialties)
         ? req.body.specialties.map((s: unknown) => sanitizeText(s, 80)).filter(Boolean)
         : [],
-      experienceYears: Math.min(60, Math.max(0, Number(req.body?.experienceYears) || 0)),
+      experienceYears,
       education: sanitizeText(req.body?.education, 200),
       rating: 0,
       photoUrl,
@@ -1675,35 +1704,72 @@ apiRouter.put(
   withDb((req, res) => {
     const user = (req as any).user as User;
     const physioId = sanitizeText(req.params.id, 100);
+    const rawPhotoUrl = req.body?.photoUrl;
+    const rawEmail = req.body?.email;
+    const rawPhone = req.body?.phone;
+    const rawName = req.body?.name;
+    const rawTitle = req.body?.title;
     const photoUrl = req.body?.photoUrl !== undefined ? sanitizeText(req.body.photoUrl, 2_500_000) : undefined;
     const email = req.body?.email !== undefined ? sanitizeText(req.body.email, 254).toLowerCase() : undefined;
     const phone = req.body?.phone !== undefined ? sanitizeText(req.body.phone, 24) : undefined;
+    const name = req.body?.name !== undefined ? sanitizeText(req.body.name, 120) : undefined;
+    const title = req.body?.title !== undefined ? sanitizeText(req.body.title, 120) : undefined;
+    const experienceYears = req.body?.experienceYears !== undefined
+      ? Number(req.body.experienceYears)
+      : undefined;
+    const scheduleError = req.body?.schedule !== undefined
+      ? validateClinicianSchedule(req.body.schedule)
+      : null;
 
-    if (email !== undefined && !isValidEmail(email)) {
+    if (email !== undefined && !isValidEmail(rawEmail)) {
       return res.status(400).json({ error: 'Invalid email address.' });
     }
-    if (phone !== undefined && !isValidPhone(phone)) {
-      return res.status(400).json({ error: 'Invalid phone number.' });
+    if (phone !== undefined && !isValidMobileNumber(rawPhone)) {
+      return res.status(400).json({ error: 'Enter a valid mobile number with 7 to 15 digits.' });
     }
-    if (photoUrl !== undefined && !isSafeImageUrl(photoUrl)) {
+    if (name !== undefined && !isValidPersonName(rawName)) {
+      return res.status(400).json({ error: 'Enter a valid full name.' });
+    }
+    if (title !== undefined && (
+      typeof rawTitle !== 'string' ||
+      rawTitle.trim().length < 2 ||
+      rawTitle.trim().length > 120
+    )) {
+      return res.status(400).json({ error: 'Enter a valid clinical title.' });
+    }
+    if (
+      experienceYears !== undefined &&
+      (!Number.isInteger(experienceYears) || experienceYears < 0 || experienceYears > 60)
+    ) {
+      return res.status(400).json({ error: 'Years of experience must be a whole number from 0 to 60.' });
+    }
+    if (scheduleError) {
+      return res.status(400).json({ error: scheduleError });
+    }
+    if (photoUrl !== undefined && !isSafeImageUrl(rawPhotoUrl)) {
       return res.status(400).json({ error: 'Invalid or unsafe photo URL.' });
+    }
+    if (email !== undefined) {
+      const emailOwner = db.getUserByEmail(email);
+      if (emailOwner && emailOwner.id !== physioId) {
+        return res.status(409).json({ error: 'A user account with this email already exists.' });
+      }
     }
 
     const updated = db.updatePhysiotherapist(
       physioId,
       {
-        name: req.body?.name !== undefined ? sanitizeText(req.body.name, 120) : undefined,
+        name,
         email,
         phone,
-        title: req.body?.title !== undefined ? sanitizeText(req.body.title, 120) : undefined,
+        title,
         bio: req.body?.bio !== undefined ? sanitizeText(req.body.bio, 1500) : undefined,
         licenseNumber:
           req.body?.licenseNumber !== undefined ? sanitizeText(req.body.licenseNumber, 80) : undefined,
         specialties: Array.isArray(req.body?.specialties)
           ? req.body.specialties.map((s: unknown) => sanitizeText(s, 80)).filter(Boolean)
           : undefined,
-        experienceYears:
-          req.body?.experienceYears !== undefined ? Number(req.body.experienceYears) : undefined,
+        experienceYears,
         education: req.body?.education !== undefined ? sanitizeText(req.body.education, 200) : undefined,
         rating: req.body?.rating !== undefined ? Number(req.body.rating) : undefined,
         photoUrl,

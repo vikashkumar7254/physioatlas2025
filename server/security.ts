@@ -1,5 +1,13 @@
 import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
+import {
+  EMAIL_REGEX,
+  PHONE_REGEX,
+  isValidEmail,
+  isValidPhone,
+} from '../src/utils/inputValidation.js';
+
+export { EMAIL_REGEX, PHONE_REGEX, isValidEmail, isValidPhone };
 
 // The session secret must be shared across serverless instances in production.
 const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
@@ -108,18 +116,6 @@ export function validatePasswordStrength(password: string): { valid: boolean; er
     return { valid: false, error: 'Password must contain at least one special character (e.g. !@#$%).' };
   }
   return { valid: true };
-}
-
-export const EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
-export const PHONE_REGEX = /^[0-9+\-()\s.]{7,24}$/;
-
-export function isValidEmail(email: unknown): email is string {
-  return typeof email === 'string' && email.trim().length <= 254 && EMAIL_REGEX.test(email.trim());
-}
-
-export function isValidPhone(phone: unknown): boolean {
-  if (phone === undefined || phone === null || phone === '') return true;
-  return typeof phone === 'string' && PHONE_REGEX.test(phone.trim());
 }
 
 export function sanitizeText(value: unknown, maxLength = 500): string {
