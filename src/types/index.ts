@@ -32,6 +32,7 @@ export interface Physiotherapist {
   name: string;
   email: string;
   phone?: string;
+  status?: 'active' | 'blocked';
   title: string;
   bio: string;
   licenseNumber: string;

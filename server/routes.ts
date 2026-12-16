@@ -1595,6 +1595,15 @@ apiRouter.patch(
 );
 
 // --- Admin Physiotherapist Management Routes ---
+apiRouter.get(
+  '/admin/physiotherapists',
+  withDb(requireAuth),
+  requireRole('admin'),
+  withDb((_req, res) => {
+    res.json(db.getPhysiotherapists(true));
+  })
+);
+
 apiRouter.post(
   '/admin/physiotherapists',
   withDb(requireAuth),

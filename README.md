@@ -6,7 +6,7 @@ PhysioAtlas is a React/Vite clinic portal with an Express API, role-based patien
 
 This repository is deployable software, not a legal, clinical, or regulatory compliance certification. The included legal pages are drafts and require review for the clinic's location and operating model. Before using real health information, review access control, retention/deletion, backups, incident response, consent, applicable privacy laws, and the required agreements with Supabase and LiveKit. Do not claim HIPAA/GDPR compliance based solely on this app.
 
-The application currently creates its own password-hashed user accounts in the `physioatlas_users` table; it does not use Supabase Auth. The Supabase secret key is used only by the server and must never be exposed in frontend code or committed. No demo patients, clinicians, admin accounts, or appointments are seeded.
+The application currently creates its own password-hashed user accounts in the `physioatlas_users` table; it does not use Supabase Auth. The Supabase secret key is used only by the server and must never be exposed in frontend code or committed. No demo patients, admin accounts, or appointments are seeded. An optional clinician placeholder seed is documented below.
 
 Authenticated API requests check the account status, role, token version, and session revocation against Supabase rather than trusting a warm Vercel function's in-memory authentication snapshot.
 
@@ -42,6 +42,10 @@ Authenticated API requests check the account status, role, token version, and se
    ```
 
 5. Open the app and complete the one-time administrator setup with the real administrator name, email, password, and `ADMIN_PASSCODE`. Register patients through the app. In the admin portal, add real clinician profiles, configure each clinician's actual availability, and create/publish the clinic's real services. The booking flow remains empty until those records are configured.
+
+### Optional clinician setup placeholders
+
+To prepare the admin roster with placeholder records, run [`supabase/seeds/demo_clinician_placeholders.sql`](./supabase/seeds/demo_clinician_placeholders.sql) in the Supabase SQL Editor. It adds only enough blocked `DEMO` clinician accounts to bring the total clinician-account count up to five. These accounts have no real credentials, schedule, photo, or password; they stay hidden from public clinician listings and cannot be booked. In the admin dashboard, replace the placeholder profile details with clinic-verified information. Then use User Directory to activate the account and issue a one-time password reset code so the clinician can set a password. Do not activate a placeholder until its credentials, schedule, and account details are verified.
 
 ## Video visits
 

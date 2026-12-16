@@ -758,6 +758,7 @@ class DatabaseStore {
           name: u.name,
           email: u.email,
           phone: u.phone,
+          status: u.status,
           title: profile?.title || 'Physiotherapist',
           bio: profile?.bio || '',
           licenseNumber: profile?.licenseNumber || '',
@@ -777,8 +778,8 @@ class DatabaseStore {
       });
   }
 
-  public getPhysiotherapistById(id: string) {
-    return this.getPhysiotherapists().find((p) => p.id === id);
+  public getPhysiotherapistById(id: string, includeBlocked = false) {
+    return this.getPhysiotherapists(includeBlocked).find((p) => p.id === id);
   }
 
   public createPhysiotherapist(data: {
@@ -921,7 +922,7 @@ class DatabaseStore {
     });
 
     this.save();
-    return this.getPhysiotherapistById(id);
+    return this.getPhysiotherapistById(id, true);
   }
 
   public deletePhysiotherapist(id: string, actorId?: string, actorEmail?: string) {

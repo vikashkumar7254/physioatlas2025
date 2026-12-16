@@ -8,7 +8,6 @@ import {
   Calendar,
 } from 'lucide-react';
 import { Physiotherapist } from '../types/index.js';
-import { DemoClinicianShowcase } from '../components/DemoClinicianShowcase.js';
 import {
   CLINICAL_MEDIA,
   resolveClinicianPhoto,
@@ -165,7 +164,17 @@ export const AboutPage: React.FC<AboutPageProps> = ({ physiotherapists, onNaviga
           </div>
 
           {physiotherapists.length === 0 ? (
-            <DemoClinicianShowcase />
+            <div className="rounded-2xl border border-dashed border-[#CBDAD7] bg-white p-8 text-center">
+              <h3 className="text-base font-bold text-[#102A3A]">Care team profiles are being set up</h3>
+              <p className="mt-2 text-sm text-[#64748B]">Please contact the clinic for current availability.</p>
+              <button
+                type="button"
+                onClick={() => onNavigate('contact')}
+                className="mt-4 rounded-xl bg-[#102A3A] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0D9488] cursor-pointer"
+              >
+                Contact the clinic
+              </button>
+            </div>
           ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-7">
             {physiotherapists.map((physio) => {

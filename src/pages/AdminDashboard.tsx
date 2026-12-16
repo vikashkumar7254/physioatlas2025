@@ -198,7 +198,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         await Promise.all([
           apiFetch('/api/admin/stats'),
           apiFetch('/api/admin/appointments'),
-          apiFetch('/api/physiotherapists'),
+          apiFetch('/api/admin/physiotherapists'),
           apiFetch('/api/services'),
           apiFetch('/api/admin/users'),
           apiFetch('/api/admin/audit-logs'),
@@ -1255,17 +1255,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 >
                   <div>
                     <div className="flex items-center gap-3 mb-4">
-                      <img
-                        src={
-                          doc.photoUrl ||
-                          'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?auto=format&fit=crop&q=80&w=600'
-                        }
-                        alt={doc.name}
-                        className="w-14 h-14 rounded-full object-cover border-2 border-[#0D9488] shrink-0"
-                      />
+                      {doc.photoUrl ? (
+                        <img
+                          src={doc.photoUrl}
+                          alt={doc.name}
+                          className="w-14 h-14 rounded-full object-cover border-2 border-[#0D9488] shrink-0"
+                        />
+                      ) : (
+                        <div
+                          aria-label={`No photo for ${doc.name}`}
+                          className="w-14 h-14 rounded-full bg-[#102A3A] text-[#CCFBF1] flex items-center justify-center font-bold border-2 border-[#0D9488] shrink-0"
+                        >
+                          {doc.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase()}
+                        </div>
+                      )}
                       <div>
                         <h4 className="font-bold text-base text-[#102A3A]">{doc.name}</h4>
                         <div className="text-xs text-[#0D9488] font-semibold">{doc.title}</div>
+                        {doc.status === 'blocked' && (
+                          <div className="mt-1 inline-flex rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                            BLOCKED · NOT PUBLIC OR BOOKABLE
+                          </div>
+                        )}
                         <div className="text-[11px] text-[#64748B]">
                           License: <span className="font-mono">{doc.licenseNumber}</span>
                         </div>
