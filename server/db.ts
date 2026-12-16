@@ -301,7 +301,12 @@ class DatabaseStore {
       notifications: rowData<NotificationItem>(notifications),
       auditLogs: rowData<AuditLog>(auditLogs),
       settings: settingsData || { ...DEFAULT_SETTINGS },
-      revokedSessions: rowData<RevokedSession>(revokedSessions),
+      revokedSessions: revokedSessions
+        .map((row): RevokedSession => ({
+          jti: String(row.jti),
+          expiresAt: Date.parse(String(row.expires_at)),
+        }))
+        .filter((session) => Number.isFinite(session.expiresAt)),
       contactSubmissions: rowData<ContactSubmission>(contactSubmissions),
     };
     const { schema } = this.sanitizeLoadedSchema(loaded);
