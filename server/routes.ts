@@ -1847,6 +1847,15 @@ apiRouter.delete(
   })
 );
 
+apiRouter.get(
+  '/admin/contact-submissions',
+  withDb(requireAuth),
+  requireRole('admin'),
+  withDb((_req, res) => {
+    res.json(db.getContactSubmissions());
+  })
+);
+
 apiRouter.patch(
   '/admin/physiotherapists/:id/restore',
   withDb(requireAuth),

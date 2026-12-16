@@ -36,6 +36,7 @@ import {
   CheckCircle2,
   KeyRound,
   Copy,
+  MessageSquareText,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.js';
 import { AdminStats, Appointment, AuditLog, Physiotherapist, Service } from '../types/index.js';
@@ -65,6 +66,17 @@ const SERVICE_PRESET_IMAGES = [
   { label: 'Video Follow-Up', url: 'https://images.unsplash.com/photo-1588776814546-1ffcf47267a5?auto=format&fit=crop&w=800&q=80' },
 ];
 
+interface ContactSubmission {
+  id: string;
+  ticketId: string;
+  name: string;
+  email: string;
+  phone: string;
+  subject: string;
+  message: string;
+  createdAt: string;
+}
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onNavigate,
   onOpenAuth,
@@ -74,7 +86,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const { user, adminSetupRequired } = useAuth();
 
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'services' | 'appointments' | 'physios' | 'users' | 'audit' | 'settings'
+    'overview' | 'services' | 'appointments' | 'physios' | 'users' | 'inbox' | 'audit' | 'settings'
   >('overview');
 
   const [stats, setStats] = useState<AdminStats | null>(null);
@@ -82,6 +94,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [physios, setPhysios] = useState<Physiotherapist[]>([]);
   const [servicesList, setServicesList] = useState<Service[]>([]);
   const [usersList, setUsersList] = useState<any[]>([]);
+  const [contactSubmissions, setContactSubmissions] = useState<ContactSubmission[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [settings, setSettings] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -200,13 +213,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       setLoading(true);
 
-      const [statsRes, apptsRes, physiosRes, servicesRes, usersRes, auditRes, settingsRes] =
+      const [statsRes, apptsRes, physiosRes, servicesRes, usersRes, contactsRes, auditRes, settingsRes] =
         await Promise.all([
           apiFetch('/api/admin/stats'),
           apiFetch('/api/admin/appointments'),
           apiFetch('/api/admin/physiotherapists'),
           apiFetch('/api/services'),
           apiFetch('/api/admin/users'),
+          apiFetch('/api/admin/contact-submissions'),
           apiFetch('/api/admin/audit-logs'),
           apiFetch('/api/admin/settings'),
         ]);
@@ -225,6 +239,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
       if (servicesRes.ok) setServicesList(await servicesRes.json());
       if (usersRes.ok) setUsersList(await usersRes.json());
+      if (contactsRes.ok) setContactSubmissions(await contactsRes.json());
       if (auditRes.ok) setAuditLogs(await auditRes.json());
       if (settingsRes.ok) setSettings(await settingsRes.json());
     } catch (err) {
@@ -241,7 +256,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } else {
       setLoading(false);
     }
-  }, [user?.id, user?.role]);
+  }, [user?.id, user?.role, activeTab]);
 
   if (!user || user.role !== 'admin') {
     return (
@@ -1038,6 +1053,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             Audit Trail ({auditLogs.length})
           </button>
           <button
+            onClick={() => setActiveTab('inbox')}
+            className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              activeTab === 'inbox' ? 'bg-[#102A3A] text-white' : 'text-[#64748B] hover:bg-white'
+            }`}
+          >
+            <MessageSquareText className="w-3.5 h-3.5" />
+            <span>Contact Inbox ({contactSubmissions.length})</span>
+          </button>
+          <button
             onClick={() => setActiveTab('settings')}
             className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
               activeTab === 'settings' ? 'bg-[#102A3A] text-white' : 'text-[#64748B] hover:bg-white'
@@ -1480,6 +1504,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => fetchAdminData()}
+                  disabled={loading}
+                  className="px-3 py-1.5 border border-[#E2ECEA] bg-white hover:bg-slate-50 text-xs font-semibold rounded-lg flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
                 <div className="flex items-center gap-1 text-xs">
                   <span className="text-slate-500 font-semibold">Filter:</span>
                   <select
@@ -1703,6 +1736,52 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* TAB: CONTACT INBOX */}
+        {/* ------------------------------------------------------------- */}
+        {activeTab === 'inbox' && (
+          <div className="bg-white rounded-2xl border border-[#E2ECEA] shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-[#E2ECEA]">
+              <h3 className="font-bold text-sm text-[#102A3A]">Contact Form Submissions</h3>
+              <p className="text-[11px] text-[#64748B] mt-1">
+                Messages submitted from the public Contact page. This inbox stores submissions in Supabase; it does not send email notifications.
+              </p>
+            </div>
+            {contactSubmissions.length === 0 ? (
+              <div className="p-8 text-center text-sm text-[#64748B]">
+                No contact form submissions have been received.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {contactSubmissions.map((submission) => (
+                  <article key={submission.id} className="p-4 sm:p-5 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+                      <div>
+                        <h4 className="font-semibold text-sm text-[#102A3A]">{submission.subject}</h4>
+                        <p className="text-[11px] text-slate-500">
+                          {submission.ticketId} · {new Date(submission.createdAt).toLocaleString()}
+                        </p>
+                      </div>
+                      <span className="text-xs font-semibold text-[#64748B]">{submission.name}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
+                      <a className="text-[#0D9488] hover:underline" href={`mailto:${submission.email}`}>
+                        {submission.email}
+                      </a>
+                      {submission.phone && (
+                        <a className="text-[#0D9488] hover:underline" href={`tel:${submission.phone}`}>
+                          {submission.phone}
+                        </a>
+                      )}
+                    </div>
+                    <p className="text-sm text-slate-700 whitespace-pre-wrap break-words">{submission.message}</p>
+                  </article>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

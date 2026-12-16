@@ -1390,6 +1390,10 @@ class DatabaseStore {
     return record;
   }
 
+  public getContactSubmissions() {
+    return this.data.contactSubmissions || [];
+  }
+
   // Audit logs & Settings
   public addAuditLog(log: Omit<AuditLog, 'id' | 'timestamp'>) {
     const newLog: AuditLog = {
