@@ -18,6 +18,7 @@ import {
   Stethoscope,
 } from 'lucide-react';
 import { Service, Physiotherapist } from '../types/index.js';
+import { DemoClinicianShowcase } from '../components/DemoClinicianShowcase.js';
 import {
   CLINICAL_MEDIA,
   resolveClinicianPhoto,
@@ -700,7 +701,11 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-7">
-            {physiotherapists.map((physio) => {
+            {physiotherapists.length === 0 ? (
+              <div className="md:col-span-3">
+                <DemoClinicianShowcase />
+              </div>
+            ) : physiotherapists.map((physio) => {
               const photo = resolveClinicianPhoto(physio);
               const shortName = physio.name.split(',')[0].trim();
 
