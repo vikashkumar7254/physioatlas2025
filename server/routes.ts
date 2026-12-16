@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import crypto from 'node:crypto';
 import { AccessToken } from 'livekit-server-sdk';
 import { db, verifyPassword, hashPassword, User } from './db.js';
+import type { ServiceItem } from './db.js';
 import {
   getSupabaseStatusSummary,
   getSupabaseAdminClient,
@@ -66,6 +67,24 @@ function withDb(handler: (req: Request, res: Response, next: NextFunction) => un
       next(err);
     }
   };
+}
+
+async function fetchServiceBy(field: 'id' | 'slug', value: string): Promise<ServiceItem | null> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    throw new Error('Supabase admin client is unavailable.');
+  }
+
+  const { data, error } = await supabase
+    .from('physioatlas_services')
+    .select('data')
+    .eq(field, value)
+    .maybeSingle();
+  if (error) {
+    throw new Error(`Supabase read failed for physioatlas_services: ${error.message}`);
+  }
+
+  return data ? (data.data as ServiceItem) : null;
 }
 
 function serializeUser(u: User) {
@@ -546,21 +565,44 @@ apiRouter.post(
 // --- Services Routes ---
 apiRouter.get(
   '/services',
-  withDb((_req, res) => {
-    res.json(db.getServices());
-  })
+  async (_req, res, next) => {
+    try {
+      const supabase = getSupabaseAdminClient();
+      if (!supabase) {
+        throw new Error('Supabase admin client is unavailable.');
+      }
+
+      const { data, error } = await supabase
+        .from('physioatlas_services')
+        .select('data')
+        .order('slug');
+      if (error) {
+        throw new Error(`Supabase read failed for physioatlas_services: ${error.message}`);
+      }
+
+      res.set('Cache-Control', 'no-store');
+      res.json((data || []).map((row) => row.data as ServiceItem));
+    } catch (error) {
+      next(error);
+    }
+  }
 );
 
 apiRouter.get(
   '/services/:slug',
-  withDb((req, res) => {
-    const slug = sanitizeText(req.params.slug, 120);
-    const service = db.getServiceBySlug(slug);
-    if (!service) {
-      return res.status(404).json({ error: 'Service not found' });
+  async (req, res, next) => {
+    try {
+      const slug = sanitizeText(req.params.slug, 120);
+      const service = await fetchServiceBy('slug', slug);
+      if (!service) {
+        return res.status(404).json({ error: 'Service not found' });
+      }
+      res.set('Cache-Control', 'no-store');
+      res.json(service);
+    } catch (error) {
+      next(error);
     }
-    res.json(service);
-  })
+  }
 );
 
 // --- Physiotherapists Routes ---
@@ -686,7 +728,7 @@ apiRouter.post(
       return res.status(400).json({ error: dateCheck.error });
     }
 
-    const service = db.getServiceById(serviceId);
+    const service = await fetchServiceBy('id', serviceId);
     if (!service) {
       return res.status(404).json({ error: 'Selected service does not exist' });
     }
