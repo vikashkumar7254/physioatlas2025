@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.js';
 import { apiFetch, validatePasswordStrengthClient } from '../utils/apiClient.js';
+import { isValidPhone, limitMobileNumberInput } from '../utils/inputValidation.js';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -81,6 +82,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
     const strengthError = validatePasswordStrengthClient(password);
     if (strengthError) {
       setErrorMessage(strengthError);
+      return;
+    }
+    if (!isValidPhone(phone)) {
+      setErrorMessage('Enter a valid 10-digit mobile number, or leave this field blank.');
       return;
     }
 
@@ -399,9 +404,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                   <input
                     type="tel"
                     autoComplete="tel"
+                    inputMode="numeric"
+                    maxLength={15}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+91 98765 43210"
+                    onChange={(e) => setPhone(limitMobileNumberInput(e.target.value))}
+                    placeholder="9876543210"
                     className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-[#E2ECEA] focus-ring bg-white"
                   />
                 </div>

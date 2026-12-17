@@ -18,6 +18,7 @@ import { Service, Physiotherapist } from '../types/index.js';
 import { useAuth } from '../context/AuthContext.js';
 import { resolveClinicianPhoto, getInitials } from '../utils/clinicalMedia.js';
 import { apiFetch } from '../utils/apiClient.js';
+import { isValidMobileNumber, limitMobileNumberInput } from '../utils/inputValidation.js';
 
 interface BookingPageProps {
   services: Service[];
@@ -60,7 +61,9 @@ export const BookingPage: React.FC<BookingPageProps> = ({
   // Patient data inputs
   const [patientName, setPatientName] = useState<string>(user?.name || '');
   const [patientEmail, setPatientEmail] = useState<string>(user?.email || '');
-  const [patientPhone, setPatientPhone] = useState<string>(user?.phone || '');
+  const [patientPhone, setPatientPhone] = useState<string>(
+    user?.phone ? limitMobileNumberInput(user.phone) : ''
+  );
   const [patientReason, setPatientReason] = useState<string>('');
 
   // Dropdown toggle for switching doctor if desired
@@ -90,7 +93,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({
     if (user) {
       if (!patientName) setPatientName(user.name);
       if (!patientEmail) setPatientEmail(user.email);
-      if (!patientPhone && user.phone) setPatientPhone(user.phone);
+      if (!patientPhone && user.phone) setPatientPhone(limitMobileNumberInput(user.phone));
     }
   }, [user]);
 
@@ -168,8 +171,8 @@ export const BookingPage: React.FC<BookingPageProps> = ({
       setErrorMessage('Please enter your full name.');
       return;
     }
-    if (!patientPhone.trim() || patientPhone.trim().length < 7) {
-      setErrorMessage('Please enter a valid phone number.');
+    if (!isValidMobileNumber(patientPhone)) {
+      setErrorMessage('Please enter a valid 10-digit mobile number.');
       return;
     }
     if (!patientEmail.trim() || !patientEmail.includes('@')) {
@@ -591,9 +594,11 @@ export const BookingPage: React.FC<BookingPageProps> = ({
                     <input
                       type="tel"
                       required
+                      inputMode="numeric"
+                      maxLength={15}
                       value={patientPhone}
-                      onChange={(e) => setPatientPhone(e.target.value)}
-                      placeholder="+91 98765 43210"
+                      onChange={(e) => setPatientPhone(limitMobileNumberInput(e.target.value))}
+                      placeholder="9876543210"
                       className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-[#CBDAD7] text-sm text-[#172B3A] bg-white focus:outline-none focus:border-[#0D9488] focus:ring-2 focus:ring-[#0D9488]/20"
                     />
                   </div>

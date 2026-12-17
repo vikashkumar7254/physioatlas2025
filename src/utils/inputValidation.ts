@@ -1,19 +1,29 @@
 export const EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
-export const PHONE_REGEX = /^[0-9+\-()\s.]{7,24}$/;
+export const PHONE_REGEX = /^\d{10}$/;
+export const MOBILE_NUMBER_LENGTH = 10;
 
 export function isValidEmail(email: unknown): email is string {
   return typeof email === 'string' && email.trim().length <= 254 && EMAIL_REGEX.test(email.trim());
 }
 
 export function isValidPhone(phone: unknown): boolean {
-  if (phone === undefined || phone === null || phone === '') return true;
-  return typeof phone === 'string' && PHONE_REGEX.test(phone.trim());
+  if (phone === undefined || phone === null || (typeof phone === 'string' && phone.trim() === '')) {
+    return true;
+  }
+  return isValidMobileNumber(phone);
 }
 
 export function isValidMobileNumber(phone: unknown): boolean {
-  if (typeof phone !== 'string' || !PHONE_REGEX.test(phone.trim())) return false;
-  const digitCount = phone.replace(/\D/g, '').length;
-  return digitCount >= 7 && digitCount <= 15;
+  return typeof phone === 'string' && PHONE_REGEX.test(phone.trim());
+}
+
+export function limitMobileNumberInput(value: string): string {
+  const digits = value.replace(/\D/g, '');
+  const hasIndiaCountryCode = /^\s*\+91/.test(value);
+  return (hasIndiaCountryCode && digits.length > MOBILE_NUMBER_LENGTH
+    ? digits.slice(-MOBILE_NUMBER_LENGTH)
+    : digits
+  ).slice(0, MOBILE_NUMBER_LENGTH);
 }
 
 export function isValidPersonName(name: unknown): name is string {

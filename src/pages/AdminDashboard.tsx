@@ -44,7 +44,9 @@ import { apiFetch, validatePasswordStrengthClient } from '../utils/apiClient.js'
 import {
   isValidEmail,
   isValidMobileNumber,
+  isValidPhone,
   isValidPersonName,
+  limitMobileNumberInput,
   validateClinicianSchedule,
 } from '../utils/inputValidation.js';
 
@@ -121,6 +123,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [modalError, setModalError] = useState('');
   const [modalSuccess, setModalSuccess] = useState('');
   const [isSubmittingDoctor, setIsSubmittingDoctor] = useState(false);
+  const [restoringPhysioId, setRestoringPhysioId] = useState<string | null>(null);
 
   // Doctor Form Fields
   const [docName, setDocName] = useState('');
@@ -168,6 +171,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [userRoleFilter, setUserRoleFilter] = useState<string>('all');
   const [isSubmittingUser, setIsSubmittingUser] = useState(false);
   const [userModalError, setUserModalError] = useState('');
+  const [isUpdatingUserAction, setIsUpdatingUserAction] = useState(false);
 
   // --- Edit User, Reset Code, & Confirm Dialog State ---
   const [editingUser, setEditingUser] = useState<any | null>(null);
@@ -186,7 +190,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [copiedResetCode, setCopiedResetCode] = useState(false);
 
   const [bannerMessage, setBannerMessage] = useState<{
-    type: 'success' | 'error';
+    type: 'pending' | 'success' | 'error';
     text: string;
   } | null>(null);
 
@@ -200,16 +204,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const serviceFileInputRef = useRef<HTMLInputElement>(null);
+  const bannerTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showBanner = (type: 'success' | 'error', text: string) => {
+  const showBanner = (type: 'pending' | 'success' | 'error', text: string) => {
+    if (bannerTimeoutRef.current) clearTimeout(bannerTimeoutRef.current);
     setBannerMessage({ type, text });
-    setTimeout(() => {
-      setBannerMessage((prev) => (prev?.text === text ? null : prev));
-    }, 4500);
+    bannerTimeoutRef.current =
+      type === 'pending'
+        ? null
+        : setTimeout(() => setBannerMessage((prev) => (prev?.text === text ? null : prev)), 5000);
   };
 
+  useEffect(
+    () => () => {
+      if (bannerTimeoutRef.current) clearTimeout(bannerTimeoutRef.current);
+    },
+    []
+  );
+
   const fetchAdminData = async () => {
-    if (!user || user.role !== 'admin') return;
+    if (!user || user.role !== 'admin') return false;
     try {
       setLoading(true);
 
@@ -241,12 +255,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (usersRes.ok) setUsersList(await usersRes.json());
       if (contactsRes.ok) setContactSubmissions(await contactsRes.json());
       if (auditRes.ok) setAuditLogs(await auditRes.json());
-      if (settingsRes.ok) setSettings(await settingsRes.json());
+      if (settingsRes.ok) {
+        const settings = await settingsRes.json();
+        setSettings({
+          ...settings,
+          phone: settings.phone ? limitMobileNumberInput(settings.phone) : '',
+        });
+      }
+      const refreshed =
+        statsRes.ok &&
+        apptsRes.ok &&
+        physiosRes.ok &&
+        servicesRes.ok &&
+        usersRes.ok &&
+        contactsRes.ok &&
+        auditRes.ok &&
+        settingsRes.ok;
+      if (!refreshed && physiosRes.ok) {
+        showBanner('error', 'Some admin data could not be refreshed. Please use Refresh and try again.');
+      }
+      return refreshed;
     } catch (err) {
       console.error('Failed to load admin data:', err);
       showBanner('error', 'Could not reach the admin API. Check the deployment and network, then refresh.');
+      return false;
     } finally {
       setLoading(false);
+    }
+  };
+
+  const refreshAfterMutation = async (successMessage: string) => {
+    if (await fetchAdminData()) {
+      showBanner('success', successMessage);
+    } else {
+      showBanner('error', 'Your change was saved, but the dashboard could not refresh. Please use Refresh.');
     }
   };
 
@@ -362,7 +404,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setEditingPhysioId(physio.id);
     setDocName(physio.name);
     setDocEmail(physio.email);
-    setDocPhone(physio.phone || '');
+    setDocPhone(physio.phone ? limitMobileNumberInput(physio.phone) : '');
     setDocTitle(physio.title);
     setDocLicense(physio.licenseNumber);
     setDocEducation(physio.education);
@@ -406,7 +448,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
     if (!isValidMobileNumber(docPhone)) {
-      setModalError('Enter a valid mobile number with 7 to 15 digits.');
+      setModalError('Enter a valid 10-digit mobile number.');
       return;
     }
     if (docTitle.trim().length < 2) {
@@ -442,6 +484,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     };
 
     setIsSubmittingDoctor(true);
+    showBanner('pending', editingPhysioId ? 'Updating clinician profile…' : 'Creating clinician profile…');
     try {
       const url = editingPhysioId
         ? `/api/admin/physiotherapists/${editingPhysioId}`
@@ -461,24 +504,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (res.ok) {
         const message = editingPhysioId ? 'Clinician profile updated.' : 'Clinician profile created.';
         setModalSuccess(message);
-        showBanner('success', message);
-        await fetchAdminData();
         if (onPhysiosUpdated) onPhysiosUpdated();
+        await refreshAfterMutation(message);
         setTimeout(() => {
           setIsDoctorModalOpen(false);
         }, 1200);
       } else {
-        setModalError(
+        const errorMessage =
           data?.error ||
-            `Could not save clinician details (server returned ${res.status}). If this is an access error, sign in again.`
-        );
+          `Could not save clinician details (server returned ${res.status}). If this is an access error, sign in again.`;
+        setModalError(errorMessage);
+        showBanner('error', errorMessage);
       }
     } catch (err: any) {
-      setModalError(
+      const errorMessage =
         err instanceof TypeError
           ? 'Could not reach the server. Check that the latest Vercel deployment is Ready, then try again.'
-          : err?.message || 'The server request failed while saving the clinician.'
-      );
+          : err?.message || 'The server request failed while saving the clinician.';
+      setModalError(errorMessage);
+      showBanner('error', errorMessage);
     } finally {
       setIsSubmittingDoctor(false);
     }
@@ -490,6 +534,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       message: `Deactivate ${name}? Their profile and history will be retained for audit records, but they will no longer be able to sign in or appear publicly. Active appointments must be reassigned or cancelled first.`,
       confirmLabel: 'Deactivate Doctor',
       onConfirm: async () => {
+        showBanner('pending', `Deactivating ${name}…`);
         try {
           const res = await apiFetch(`/api/admin/physiotherapists/${id}`, {
             method: 'DELETE',
@@ -502,9 +547,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             );
             return;
           }
-          showBanner('success', `${name} deactivated. Profile and audit history were retained.`);
-          await fetchAdminData();
           if (onPhysiosUpdated) onPhysiosUpdated();
+          await refreshAfterMutation(`${name} deactivated. Profile and audit history were retained.`);
         } catch {
           showBanner('error', 'Could not reach the server. Doctor was not deactivated; please try again.');
         }
@@ -513,6 +557,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleRestoreDoctor = async (id: string, name: string) => {
+    setRestoringPhysioId(id);
+    showBanner('pending', `Restoring ${name}…`);
     try {
       const res = await apiFetch(`/api/admin/physiotherapists/${id}/restore`, {
         method: 'PATCH',
@@ -522,11 +568,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         showBanner('error', data?.error || `Could not restore doctor (server returned ${res.status}).`);
         return;
       }
-      showBanner('success', `${name} restored. Review their profile and schedule before bookings.`);
-      await fetchAdminData();
       if (onPhysiosUpdated) onPhysiosUpdated();
+      await refreshAfterMutation(`${name} restored. Review their profile and schedule before bookings.`);
     } catch {
       showBanner('error', 'Could not reach the server. Doctor was not restored; please try again.');
+    } finally {
+      setRestoringPhysioId(null);
     }
   };
 
@@ -583,6 +630,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
     setIsSubmittingService(true);
+    showBanner('pending', editingServiceId ? 'Updating service…' : 'Creating service…');
 
     try {
       const benefitsArray = serviceBenefitsText
@@ -623,20 +671,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       if (res.ok) {
         setIsServiceModalOpen(false);
-        showBanner('success', editingServiceId ? 'Service updated.' : 'Clinical service created.');
-        await fetchAdminData();
         if (onServicesUpdated) onServicesUpdated();
+        await refreshAfterMutation(editingServiceId ? 'Service updated.' : 'Clinical service created.');
       } else {
-        setServiceModalError(
-          data?.error || `Could not save service (server returned ${res.status}).`
-        );
+        const errorMessage = data?.error || `Could not save service (server returned ${res.status}).`;
+        setServiceModalError(errorMessage);
+        showBanner('error', errorMessage);
       }
     } catch (err: any) {
-      setServiceModalError(
+      const errorMessage =
         err instanceof TypeError
           ? 'Could not reach the server. Check the deployment and network, then try again.'
-          : err?.message || 'Failed to save service.'
-      );
+          : err?.message || 'Failed to save service.';
+      setServiceModalError(errorMessage);
+      showBanner('error', errorMessage);
     } finally {
       setIsSubmittingService(false);
     }
@@ -648,16 +696,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       message: `Are you sure you want to delete "${service.name}" from the clinical services catalog?`,
       confirmLabel: 'Delete Service',
       onConfirm: async () => {
-        const res = await apiFetch(`/api/admin/services/${service.id}`, {
-          method: 'DELETE',
-        });
-        if (res.ok) {
-          showBanner('success', `"${service.name}" removed from catalog.`);
-          fetchAdminData();
+        showBanner('pending', `Deleting ${service.name}…`);
+        try {
+          const res = await apiFetch(`/api/admin/services/${service.id}`, {
+            method: 'DELETE',
+          });
+          if (!res.ok) {
+            const data = await res.json().catch(() => null);
+            showBanner('error', data?.error || `Failed to delete service (server returned ${res.status}).`);
+            return;
+          }
           if (onServicesUpdated) onServicesUpdated();
-        } else {
-          const data = await res.json();
-          showBanner('error', data.error || 'Failed to delete service.');
+          await refreshAfterMutation(`"${service.name}" removed from catalog.`);
+        } catch {
+          showBanner('error', `Could not reach the server. "${service.name}" was not deleted.`);
         }
       },
     });
@@ -668,6 +720,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     e.preventDefault();
     setUserModalError('');
 
+    if (!isValidPhone(newUserPhone)) {
+      setUserModalError('Enter a valid 10-digit mobile number, or leave this field blank.');
+      return;
+    }
+
     const strengthError = validatePasswordStrengthClient(newUserPassword);
     if (strengthError) {
       setUserModalError(strengthError);
@@ -675,6 +732,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
 
     setIsSubmittingUser(true);
+    showBanner('pending', 'Creating user account…');
 
     try {
       const res = await apiFetch('/api/admin/users', {
@@ -692,29 +750,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
 
       const data = await res.json();
-      setIsSubmittingUser(false);
-
       if (res.ok) {
         setIsUserModalOpen(false);
         setNewUserName('');
         setNewUserEmail('');
         setNewUserPassword('');
         setNewUserPhone('');
-        showBanner('success', `Account created for ${data.user?.email || newUserEmail}.`);
-        fetchAdminData();
+        await refreshAfterMutation(`Account created for ${data.user?.email || newUserEmail}.`);
       } else {
         setUserModalError(data.error || 'Failed to create user account.');
+        showBanner('error', data.error || 'Failed to create user account.');
       }
     } catch (err: any) {
-      setIsSubmittingUser(false);
       setUserModalError(err.message || 'Network error.');
+      showBanner('error', err.message || 'Could not reach the server. User account was not created.');
+    } finally {
+      setIsSubmittingUser(false);
     }
   };
 
   const openEditUserModal = (u: any) => {
     setEditingUser(u);
     setEditUserName(u.name || '');
-    setEditUserPhone(u.phone || '');
+    setEditUserPhone(u.phone ? limitMobileNumberInput(u.phone) : '');
     setEditUserRole(u.role || 'patient');
     setEditUserStatus(u.status || 'active');
     setEditUserError('');
@@ -724,7 +782,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     e.preventDefault();
     if (!editingUser) return;
     setEditUserError('');
+    if (!isValidPhone(editUserPhone)) {
+      setEditUserError('Enter a valid 10-digit mobile number, or leave this field blank.');
+      return;
+    }
     setIsSavingUserEdit(true);
+    showBanner('pending', 'Updating user account…');
 
     try {
       const res = await apiFetch(`/api/admin/users/${editingUser.id}`, {
@@ -738,24 +801,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         }),
       });
       const data = await res.json();
-      setIsSavingUserEdit(false);
-
       if (res.ok) {
         setEditingUser(null);
-        showBanner('success', `Updated account for ${data.user?.email || editingUser.email}.`);
-        fetchAdminData();
         if (onPhysiosUpdated) onPhysiosUpdated();
+        await refreshAfterMutation(`Updated account for ${data.user?.email || editingUser.email}.`);
       } else {
         setEditUserError(data.error || 'Failed to update user.');
+        showBanner('error', data.error || 'Failed to update user.');
       }
     } catch (err: any) {
-      setIsSavingUserEdit(false);
       setEditUserError(err.message || 'Network error.');
+      showBanner('error', err.message || 'Could not reach the server. User changes were not saved.');
+    } finally {
+      setIsSavingUserEdit(false);
     }
   };
 
   const handleToggleUserStatus = async (u: any) => {
     const nextStatus = u.status === 'blocked' ? 'active' : 'blocked';
+    setIsUpdatingUserAction(true);
+    showBanner('pending', `Updating ${u.name}’s account status…`);
     try {
       const res = await apiFetch(`/api/admin/users/${u.id}/status`, {
         method: 'PATCH',
@@ -764,20 +829,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       const data = await res.json();
       if (res.ok) {
-        showBanner(
-          'success',
-          `${u.name} account is now ${nextStatus === 'blocked' ? 'blocked' : 'active'}.`
-        );
-        fetchAdminData();
+        await refreshAfterMutation(`${u.name} account is now ${nextStatus === 'blocked' ? 'blocked' : 'active'}.`);
       } else {
         showBanner('error', data.error || 'Failed to update user status.');
       }
     } catch {
       showBanner('error', 'Failed to update user status.');
+    } finally {
+      setIsUpdatingUserAction(false);
     }
   };
 
   const handleGenerateResetCode = async (u: any) => {
+    setIsUpdatingUserAction(true);
+    showBanner('pending', `Generating a reset code for ${u.name}…`);
     try {
       const res = await apiFetch(`/api/admin/users/${u.id}/reset-token`, {
         method: 'POST',
@@ -790,15 +855,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           resetToken: data.resetToken,
           expiresAt: data.expiresAt,
         });
+        showBanner('success', `Reset code generated for ${u.email}.`);
       } else {
         showBanner('error', data.error || 'Failed to generate reset code.');
       }
     } catch {
       showBanner('error', 'Failed to generate reset code.');
+    } finally {
+      setIsUpdatingUserAction(false);
     }
   };
 
   const handleChangeUserRole = async (userId: string, newRole: string) => {
+    setIsUpdatingUserAction(true);
+    showBanner('pending', 'Updating user role…');
     try {
       const res = await apiFetch(`/api/admin/users/${userId}/role`, {
         method: 'PATCH',
@@ -809,15 +879,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
 
       if (res.ok) {
-        showBanner('success', `User role updated to ${newRole}.`);
-        fetchAdminData();
         if (onPhysiosUpdated) onPhysiosUpdated();
+        await refreshAfterMutation(`User role updated to ${newRole}.`);
       } else {
         const data = await res.json();
         showBanner('error', data.error || 'Failed to update user role.');
       }
     } catch (err) {
       console.error('Role update error:', err);
+      showBanner('error', 'Could not reach the server. User role was not changed.');
+    } finally {
+      setIsUpdatingUserAction(false);
     }
   };
 
@@ -827,16 +899,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       message: `Permanently delete user account for "${userName}"?`,
       confirmLabel: 'Delete User',
       onConfirm: async () => {
-        const res = await apiFetch(`/api/admin/users/${userId}`, {
-          method: 'DELETE',
-        });
-        if (res.ok) {
-          showBanner('success', `Account for "${userName}" removed.`);
-          fetchAdminData();
+        showBanner('pending', `Deleting ${userName}’s account…`);
+        try {
+          const res = await apiFetch(`/api/admin/users/${userId}`, {
+            method: 'DELETE',
+          });
+          if (!res.ok) {
+            const data = await res.json().catch(() => null);
+            showBanner('error', data?.error || `Failed to delete user (server returned ${res.status}).`);
+            return;
+          }
           if (onPhysiosUpdated) onPhysiosUpdated();
-        } else {
-          const data = await res.json();
-          showBanner('error', data.error || 'Failed to delete user.');
+          await refreshAfterMutation(`Account for "${userName}" removed.`);
+        } catch {
+          showBanner('error', `Could not reach the server. "${userName}"’s account was not deleted.`);
         }
       },
     });
@@ -852,6 +928,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleExecuteReassign = async () => {
     if (!reassignAppt || !targetDoctorId) return;
     setIsReassigning(true);
+    showBanner('pending', 'Reassigning appointment…');
     try {
       const res = await apiFetch(`/api/admin/appointments/${reassignAppt.id}/reassign`, {
         method: 'PATCH',
@@ -861,25 +938,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         body: JSON.stringify({ physiotherapistId: targetDoctorId }),
       });
 
-      setIsReassigning(false);
       if (res.ok) {
         setIsReassignModalOpen(false);
-        showBanner('success', 'Appointment reassigned successfully.');
-        fetchAdminData();
+        await refreshAfterMutation('Appointment reassigned successfully.');
       } else {
         const data = await res.json();
         showBanner('error', data.error || 'Failed to reassign doctor.');
       }
     } catch (err) {
-      setIsReassigning(false);
       console.error('Reassign error:', err);
+      showBanner('error', 'Could not reach the server. Appointment was not reassigned.');
+    } finally {
+      setIsReassigning(false);
     }
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isValidMobileNumber(settings.phone)) {
+      showBanner('error', 'Enter a valid 10-digit clinic mobile number.');
+      return;
+    }
     setSavingSettings(true);
     setSettingsSuccess(false);
+    showBanner('pending', 'Saving clinic settings…');
 
     try {
       const res = await apiFetch('/api/admin/settings', {
@@ -890,17 +972,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         body: JSON.stringify(settings),
       });
 
-      setSavingSettings(false);
       if (res.ok) {
+        const savedSettings = await res.json();
+        setSettings({
+          ...savedSettings,
+          phone: savedSettings.phone ? limitMobileNumberInput(savedSettings.phone) : '',
+        });
         setSettingsSuccess(true);
         setTimeout(() => setSettingsSuccess(false), 3000);
+        showBanner('success', 'Clinic settings saved.');
       } else {
         const data = await res.json();
         showBanner('error', data.error || 'Failed to update settings.');
       }
     } catch (err) {
-      setSavingSettings(false);
       console.error('Failed to save settings:', err);
+      showBanner('error', 'Could not save clinic settings. Please try again.');
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -974,14 +1063,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {bannerMessage && (
           <div
-            className={`mb-6 p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+            role={bannerMessage.type === 'error' ? 'alert' : 'status'}
+            aria-live={bannerMessage.type === 'error' ? 'assertive' : 'polite'}
+            className={`fixed top-20 left-4 right-4 sm:left-auto sm:right-6 z-[70] sm:w-full sm:max-w-md p-4 rounded-2xl border text-sm flex items-center justify-between gap-3 shadow-[0_18px_48px_-20px_rgba(16,42,58,0.35)] backdrop-blur-md ${
               bannerMessage.type === 'success'
-                ? 'bg-[#F0FDFA] border-[#CCFBF1] text-[#0F766E]'
-                : 'bg-red-50 border-red-200 text-red-700'
+                ? 'bg-white/95 border-[#99F6E4] text-[#0F766E]'
+                : bannerMessage.type === 'pending'
+                  ? 'bg-white/95 border-sky-200 text-sky-800'
+                  : 'bg-white/95 border-red-200 text-red-700'
             }`}
           >
             <div className="flex items-center gap-2">
-              {bannerMessage.type === 'success' ? (
+              {bannerMessage.type === 'pending' ? (
+                <RefreshCw className="w-4 h-4 shrink-0 text-sky-600 animate-spin" />
+              ) : bannerMessage.type === 'success' ? (
                 <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0D9488]" />
               ) : (
                 <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
@@ -1460,9 +1555,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <button
                           type="button"
                           onClick={() => handleRestoreDoctor(doc.id, doc.name)}
-                          className="px-3 py-1.5 border border-emerald-200 hover:bg-emerald-50 text-xs font-semibold text-emerald-700 rounded-lg transition flex items-center gap-1 cursor-pointer shadow-xs"
+                          disabled={restoringPhysioId !== null}
+                          className="px-3 py-1.5 border border-emerald-200 hover:bg-emerald-50 text-xs font-semibold text-emerald-700 rounded-lg transition flex items-center gap-1 cursor-pointer shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          <RefreshCw className="w-3.5 h-3.5" /> Restore
+                          <RefreshCw className={`w-3.5 h-3.5 ${restoringPhysioId === doc.id ? 'animate-spin' : ''}`} />
+                          {restoringPhysioId === doc.id ? 'Restoring…' : 'Restore'}
                         </button>
                       ) : (
                         <>
@@ -1588,7 +1685,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <select
                             value={u.role}
                             onChange={(e) => handleChangeUserRole(u.id, e.target.value)}
-                            disabled={u.id === user.id}
+                            disabled={u.id === user.id || isUpdatingUserAction}
                             className="px-2 py-1 rounded border border-[#E2ECEA] text-[11px] bg-white font-medium cursor-pointer disabled:opacity-50"
                           >
                             <option value="patient">Patient</option>
@@ -1608,6 +1705,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <button
                             type="button"
                             onClick={() => handleGenerateResetCode(u)}
+                            disabled={isUpdatingUserAction}
                             className="p-1.5 rounded border border-[#E2ECEA] text-[#0D9488] hover:bg-teal-50 transition cursor-pointer"
                             title="Generate single-use password reset code"
                           >
@@ -1619,7 +1717,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleToggleUserStatus(u)}
-                                disabled={u.isDeleted}
+                                disabled={u.isDeleted || isUpdatingUserAction}
                                 className={`p-1.5 rounded border transition cursor-pointer ${
                                   u.status === 'blocked'
                                     ? 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
@@ -1867,8 +1965,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <input
                     type="tel"
                     required
+                    inputMode="numeric"
+                    maxLength={15}
                     value={settings.phone}
-                    onChange={(e) => setSettings({ ...settings, phone: e.target.value })}
+                    onChange={(e) =>
+                      setSettings({ ...settings, phone: limitMobileNumberInput(e.target.value) })
+                    }
                     className="w-full px-3 py-2 rounded-lg border border-[#E2ECEA] focus-ring"
                   />
                 </div>
@@ -2233,9 +2335,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <label className="block font-semibold text-[#102A3A] mb-1">Phone Number</label>
                     <input
                       type="tel"
-                      placeholder="+1 (555) 000-0000"
+                      inputMode="numeric"
+                      maxLength={15}
+                      placeholder="9876543210"
                       value={newUserPhone}
-                      onChange={(e) => setNewUserPhone(e.target.value)}
+                      onChange={(e) => setNewUserPhone(limitMobileNumberInput(e.target.value))}
                       className="w-full px-3 py-2 rounded-xl border border-[#E2ECEA] focus:border-[#0D9488] outline-none"
                     />
                   </div>
@@ -2507,15 +2611,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <input
                       type="tel"
                       required
-                      inputMode="tel"
+                      inputMode="numeric"
                       autoComplete="tel"
-                      maxLength={24}
-                      placeholder="+91 98765 43210"
+                      maxLength={15}
+                      placeholder="9876543210"
                       value={docPhone}
-                      onChange={(e) => setDocPhone(e.target.value)}
+                      onChange={(e) => setDocPhone(limitMobileNumberInput(e.target.value))}
                       className="w-full px-3 py-1.5 rounded-lg border border-[#E2ECEA] focus-ring"
                     />
-                    <p className="text-[10px] text-slate-500 mt-1">Enter 7–15 digits; country code is allowed.</p>
+                    <p className="text-[10px] text-slate-500 mt-1">Enter exactly 10 digits.</p>
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-[#102A3A] mb-1">
@@ -2721,8 +2825,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <label className="block font-semibold text-[#102A3A] mb-1">Phone Number</label>
                   <input
                     type="tel"
+                    inputMode="numeric"
+                    maxLength={15}
                     value={editUserPhone}
-                    onChange={(e) => setEditUserPhone(e.target.value)}
+                    onChange={(e) => setEditUserPhone(limitMobileNumberInput(e.target.value))}
                     className="w-full px-3 py-2 rounded-xl border border-[#E2ECEA] focus:border-[#0D9488] outline-none"
                   />
                 </div>

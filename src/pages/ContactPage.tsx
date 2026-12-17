@@ -13,6 +13,7 @@ import {
   Calendar,
 } from 'lucide-react';
 import { apiFetch } from '../utils/apiClient.js';
+import { isValidPhone, limitMobileNumberInput } from '../utils/inputValidation.js';
 
 interface ContactPageProps {
   onNavigate?: (tab: string, meta?: any) => void;
@@ -45,8 +46,6 @@ const DEFAULT_CLINIC_INFO: ClinicContactSettings = {
 };
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE_PATTERN = /^[0-9+\-()\s.]{7,24}$/;
-
 export const ContactPage: React.FC<ContactPageProps> = ({ onNavigate }) => {
   const [clinicInfo, setClinicInfo] = useState<ClinicContactSettings>(DEFAULT_CLINIC_INFO);
 
@@ -95,8 +94,8 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onNavigate }) => {
     } else if (!EMAIL_PATTERN.test(email.trim())) {
       errors.email = 'Please enter a valid email address.';
     }
-    if (phone.trim() && !PHONE_PATTERN.test(phone.trim())) {
-      errors.phone = 'Please enter a valid phone number or leave this field blank.';
+    if (!isValidPhone(phone)) {
+      errors.phone = 'Please enter a valid 10-digit mobile number or leave this field blank.';
     }
     if (!subject.trim()) {
       errors.subject = 'Please select an inquiry subject.';
@@ -465,13 +464,15 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onNavigate }) => {
                         id="contact-phone"
                         type="tel"
                         autoComplete="tel"
+                        inputMode="numeric"
+                        maxLength={15}
                         value={phone}
                         onChange={(e) => {
-                          setPhone(e.target.value);
+                          setPhone(limitMobileNumberInput(e.target.value));
                           clearFieldError('phone');
                         }}
                         aria-invalid={!!fieldErrors.phone}
-                        placeholder="+91 98765 43210"
+                        placeholder="9876543210"
                         className={`w-full px-3.5 py-2.5 text-sm rounded-xl border outline-none bg-white text-[#172B3A] placeholder-[#94A3B8] transition-colors ${
                           fieldErrors.phone
                             ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-200'

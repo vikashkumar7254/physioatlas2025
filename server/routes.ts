@@ -15,7 +15,6 @@ import {
   timingSafeSecretMatch,
   validatePasswordStrength,
   isValidEmail,
-  isValidPhone,
   sanitizeText,
   isSafeImageUrl,
   parseCookies,
@@ -26,6 +25,7 @@ import {
 } from './security.js';
 import {
   isValidMobileNumber,
+  isValidPhone,
   isValidPersonName,
   validateClinicianSchedule,
 } from '../src/utils/inputValidation.js';
@@ -793,8 +793,8 @@ apiRouter.post(
     if (!serviceId || !physiotherapistId || !date || !time) {
       return res.status(400).json({ error: 'Missing required appointment fields' });
     }
-    if (!patientName || patientName.length < 2 || !isValidEmail(patientEmail) || !patientPhone || !isValidPhone(patientPhone)) {
-      return res.status(400).json({ error: 'Valid patient name, email, and phone number are required' });
+    if (!patientName || patientName.length < 2 || !isValidEmail(patientEmail) || !isValidMobileNumber(patientPhone)) {
+      return res.status(400).json({ error: 'Valid patient name, email, and 10-digit mobile number are required' });
     }
     if (!consentPrivacy) {
       return res.status(400).json({ error: 'Consent to privacy policy is required' });
@@ -1671,7 +1671,7 @@ apiRouter.post(
       return res.status(400).json({ error: 'Enter a valid full name, email, and license number.' });
     }
     if (!isValidMobileNumber(rawPhone)) {
-      return res.status(400).json({ error: 'Enter a valid mobile number with 7 to 15 digits.' });
+      return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
     }
     if (!Number.isInteger(experienceYears) || experienceYears < 0 || experienceYears > 60) {
       return res.status(400).json({ error: 'Years of experience must be a whole number from 0 to 60.' });
@@ -1753,7 +1753,7 @@ apiRouter.put(
       return res.status(400).json({ error: 'Invalid email address.' });
     }
     if (phone !== undefined && !isValidMobileNumber(rawPhone)) {
-      return res.status(400).json({ error: 'Enter a valid mobile number with 7 to 15 digits.' });
+      return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
     }
     if (name !== undefined && !isValidPersonName(rawName)) {
       return res.status(400).json({ error: 'Enter a valid full name.' });
